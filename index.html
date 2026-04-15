@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Space Gesture Canvas</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    
+    <style>
+        :root {
+            --bg-color: #050510;
+            --panel-bg: rgba(10, 10, 30, 0.7);
+            --neon-blue: #00f3ff;
+            --neon-pink: #ff00ff;
+            --text-color: #e0e0ff;
+        }
+
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            background-image: radial-gradient(circle at 50% 50%, #1a1a3a 0%, #000 100%);
+        }
+
+        /* Splash Screen */
+        #splash {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.9); z-index: 1000;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            backdrop-filter: blur(10px); transition: opacity 0.5s;
+        }
+        #splash h1 { color: var(--neon-blue); text-shadow: 0 0 20px var(--neon-blue); font-size: 3rem; text-align: center; margin-bottom: 10px;}
+        #splash p { margin-bottom: 30px; font-size: 1.2rem; }
+        #splash button {
+            padding: 15px 30px; font-size: 1.2rem; background: transparent;
+            color: var(--neon-pink); border: 2px solid var(--neon-pink);
+            border-radius: 30px; cursor: pointer; text-transform: uppercase;
+            box-shadow: 0 0 15px var(--neon-pink) inset, 0 0 15px var(--neon-pink);
+            transition: all 0.3s;
+        }
+        #splash button:hover { background: var(--neon-pink); color: #000; }
+
+        /* Video and Canvas Overlays */
+        #video-container {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; justify-content: center; align-items: center;
+        }
+        .input_video {
+            position: absolute; width: 100%; height: 100%; object-fit: cover;
+            transform: scaleX(-1); /* Mirror */
+            opacity: 0.3; /* Blend with space theme */
+        }
+        .output_canvas {
+            position: absolute; width: 100%; height: 100%; object-fit: cover;
+            transform: scaleX(-1); z-index: 10;
+        }
+
+        /* UI Panels */
+        .glass-panel {
+            background: var(--panel-bg); border: 1px solid rgba(255,255,255,0.1);
+            backdrop-filter: blur(5px); border-radius: 15px; padding: 15px;
+            box-shadow: 0 0 20px rgba(0, 243, 255, 0.2); position: absolute; z-index: 20;
+        }
+
+        #hud { top: 20px; left: 20px; width: 250px; }
+        #hud h2 { margin: 0 0 10px 0; font-size: 1.2rem; color: var(--neon-blue); }
+        .stat-row { display: flex; justify-content: space-between; margin-bottom: 5px; font-size: 0.9rem;}
+        .color-swatch { width: 20px; height: 20px; border-radius: 50%; display: inline-block; box-shadow: 0 0 10px currentColor;}
+
+        #toolbar {
+            bottom: 20px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 15px;
+        }
+        .tool-btn {
+            background: transparent; color: white; border: 1px solid rgba(255,255,255,0.3);
+            padding: 10px 20px; border-radius: 8px; cursor: pointer; transition: 0.2s;
+        }
+        .tool-btn:hover { background: rgba(255,255,255,0.1); border-color: var(--neon-blue); box-shadow: 0 0 10px var(--neon-blue); }
+
+        #gesture-label {
+            position: absolute; color: var(--neon-pink); font-weight: bold; font-size: 1.5rem;
+            text-shadow: 0 0 10px var(--neon-pink); pointer-events: none; z-index: 30;
+            transform: scaleX(-1);
+        }
+
+        /* 3D Orbit Element */
+        #orbit-container {
+            position: absolute; top: 50%; left: 50%; width: 100px; height: 100px;
+            perspective: 1000px; z-index: 5; pointer-events: none; opacity: 0; transition: opacity 0.3s;
+        }
+        #orbit-cube {
+            width: 100%; height: 100%; position: absolute; transform-style: preserve-3d;
+        }
+        .face { position: absolute; width: 100px; height: 100px; background: rgba(0, 243, 255, 0.3); border: 2px solid var(--neon-blue); box-shadow: 0 0 20px var(--neon-blue) inset;}
+        .front  { transform: rotateY(  0deg) translateZ(50px); }
+        .back   { transform: rotateY(180deg) translateZ(50px); }
+        .right  { transform: rotateY( 90deg) translateZ(50px); }
+        .left   { transform: rotateY(-90deg) translateZ(50px); }
+        .top    { transform: rotateX( 90deg) translateZ(50px); }
+        .bottom { transform: rotateX(-90deg) translateZ(50px); }
+
+    </style>
+</head>
+<body>
+
+    <div id="splash">
+        <h1>NEON SPACE CANVAS</h1>
+        <p>A gesture-controlled spatial interface.</p>
+        <button id="start-btn">Grant Camera Access</button>
+    </div>
+
+    <div id="video-container">
+        <video class="input_video" autoplay playsinline></video>
+        <canvas class="output_canvas"></canvas>
+    </div>
+
+    <div id="orbit-container">
+        <div id="orbit-cube">
+            <div class="face front"></div><div class="face back"></div>
+            <div class="face right"></div><div class="face left"></div>
+            <div class="face top"></div><div class="face bottom"></div>
+        </div>
+    </div>
+
+    <div id="hud" class="glass-panel">
+        <h2>HUD</h2>
+        <div class="stat-row"><span>Gesture:</span> <span id="ui-gesture">None</span></div>
+        <div class="stat-row"><span>Mode:</span> <span id="ui-mode">Idle</span></div>
+        <div class="stat-row"><span>Color:</span> <div id="ui-color" class="color-swatch" style="background: #00f3ff; color: #00f3ff;"></div></div>
+        <div class="stat-row"><span>Brush Size:</span> <span id="ui-brush">5px</span></div>
+        <div class="stat-row"><span>Rotation:</span> <span id="ui-rotation">0°</span></div>
+    </div>
+
+    <div id="toolbar" class="glass-panel">
+        <button class="tool-btn" id="btn-clear">Clear</button>
+        <button class="tool-btn" id="btn-undo">Undo</button>
+        <button class="tool-btn" id="btn-save">Save PNG</button>
+        <button class="tool-btn" id="btn-skeleton">Toggle Skeleton</button>
+    </div>
+
+    <div id="gesture-label"></div>
+
+<script>
+    const colors = ['#00f3ff', '#ff00ff', '#00ff00', '#ffff00', '#ff5500'];
+    let state = {
+        colorIdx: 0, color: colors[0], brushSize: 5, mode: 'Idle',
+        strokes: [], currentStroke: null, showSkeleton: true,
+        globalRotation: 0, globalScale: 1, particles: [],
+        orbiting: false, orbitAngleX: 0, orbitAngleY: 0, swipeCooldown: 0
+    };
+
+    const videoElement = document.querySelector('.input_video');
+    const canvasElement = document.querySelector('.output_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const gestureLabel = document.getElementById('gesture-label');
+    const orbitContainer = document.getElementById('orbit-container');
+    const orbitCube = document.getElementById('orbit-cube');
+
+    function updateUI(gestureName) {
+        document.getElementById('ui-gesture').innerText = gestureName;
+        document.getElementById('ui-mode').innerText = state.mode;
+        document.getElementById('ui-color').style.background = state.color;
+        document.getElementById('ui-color').style.color = state.color;
+        document.getElementById('ui-brush').innerText = state.brushSize.toFixed(1) + 'px';
+        document.getElementById('ui-rotation').innerText = Math.round(state.globalRotation) + '°';
+    }
+
+    function resizeCanvas() {
+        canvasElement.width = window.innerWidth;
+        canvasElement.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    class LandmarkSmoother {
+        constructor(bufferSize = 5) { this.bufferSize = bufferSize; this.buffer = []; }
+        smooth(landmarks) {
+            this.buffer.push(landmarks);
+            if (this.buffer.length > this.bufferSize) this.buffer.shift();
+            let smoothed = [];
+            for (let i = 0; i < landmarks.length; i++) {
+                let sumX = 0, sumY = 0, sumZ = 0;
+                for (let j = 0; j < this.buffer.length; j++) {
+                    sumX += this.buffer[j][i].x; sumY += this.buffer[j][i].y; sumZ += this.buffer[j][i].z;
+                }
+                smoothed.push({ x: sumX / this.buffer.length, y: sumY / this.buffer.length, z: sumZ / this.buffer.length });
+            }
+            return smoothed;
+        }
+    }
+    const smoothers = [new LandmarkSmoother(), new LandmarkSmoother()];
+
+    const distance = (p1, p2) => Math.sqrt((p1.x - p2.x)**2 + (p1.y - p2.y)**2);
+    const getAngle = (p1, p2) => Math.atan2(p2.y - p1.y, p2.x - p1.x) * (180 / Math.PI);
+
+    function detectGesture(landmarks) {
+        const isExtended = (tip, pip, wrist) => distance(landmarks[tip], landmarks[wrist]) > distance(landmarks[pip], landmarks[wrist]) * 1.2;
+        const thumbExt = distance(landmarks[4], landmarks[17]) > distance(landmarks[3], landmarks[17]);
+        const indexExt = isExtended(8, 6, 0);
+        const middleExt = isExtended(12, 10, 0);
+        const ringExt = isExtended(16, 14, 0);
+        const pinkyExt = isExtended(20, 18, 0);
+        const distThumbIndex = distance(landmarks[4], landmarks[8]);
+
+        if (distThumbIndex < 0.05 && !middleExt && !ringExt && !pinkyExt) return "Pinch";
+        if (indexExt && !middleExt && !ringExt && !pinkyExt) return "Draw";
+        if (indexExt && middleExt && !ringExt && !pinkyExt) return "Victory";
+        if (indexExt && !middleExt && !ringExt && pinkyExt) return "Rock";
+        if (!thumbExt && !indexExt && !middleExt && !ringExt && !pinkyExt) return "Fist";
+        if (thumbExt && indexExt && middleExt && ringExt && pinkyExt) return "Open Palm";
+        return "Unknown";
+    }
+
+    function spawnExplosion(x, y) {
+        for(let i=0; i<30; i++) {
+            state.particles.push({
+                x: x, y: y, vx: (Math.random() - 0.5) * 10, vy: (Math.random() - 0.5) * 10,
+                life: 1.0, color: colors[Math.floor(Math.random() * colors.length)]
+            });
+        }
+    }
+
+    function updateAndDrawParticles() {
+        for (let i = state.particles.length - 1; i >= 0; i--) {
+            let p = state.particles[i];
+            p.x += p.vx; p.y += p.vy; p.life -= 0.02;
+            if (p.life <= 0) state.particles.splice(i, 1);
+            else {
+                canvasCtx.beginPath();
+                canvasCtx.arc(p.x, p.y, 3 * p.life, 0, Math.PI * 2);
+                canvasCtx.fillStyle = p.color;
+                canvasCtx.globalAlpha = p.life;
+                canvasCtx.fill();
+                canvasCtx.globalAlpha = 1.0;
+            }
+        }
+    }
+
+    function redrawCanvas() {
+        canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+        
+        canvasCtx.save();
+        canvasCtx.translate(canvasElement.width/2, canvasElement.height/2);
+        canvasCtx.rotate(state.globalRotation * Math.PI / 180);
+        canvasCtx.scale(state.globalScale, state.globalScale);
+        canvasCtx.translate(-canvasElement.width/2, -canvasElement.height/2);
+
+        state.strokes.forEach(stroke => {
+            if (stroke.points.length < 2) return;
+            canvasCtx.beginPath();
+            canvasCtx.moveTo(stroke.points[0].x, stroke.points[0].y);
+            for (let i = 1; i < stroke.points.length; i++) canvasCtx.lineTo(stroke.points[i].x, stroke.points[i].y);
+            canvasCtx.strokeStyle = stroke.color; canvasCtx.lineWidth = stroke.thickness;
+            canvasCtx.lineCap = 'round'; canvasCtx.lineJoin = 'round';
+            canvasCtx.shadowColor = stroke.color; canvasCtx.shadowBlur = 15;
+            canvasCtx.stroke(); canvasCtx.shadowBlur = 0;
+        });
+
+        if (state.currentStroke && state.currentStroke.points.length > 1) {
+             canvasCtx.beginPath();
+             canvasCtx.moveTo(state.currentStroke.points[0].x, state.currentStroke.points[0].y);
+             for(let pt of state.currentStroke.points) canvasCtx.lineTo(pt.x, pt.y);
+             canvasCtx.strokeStyle = state.currentStroke.color; canvasCtx.lineWidth = state.currentStroke.thickness;
+             canvasCtx.lineCap = 'round'; canvasCtx.shadowColor = state.currentStroke.color;
+             canvasCtx.shadowBlur = 15; canvasCtx.stroke(); canvasCtx.shadowBlur = 0;
+        }
+        canvasCtx.restore();
+        updateAndDrawParticles();
+    }
+
+    let prevPalmPos = {x: 0, y: 0};
+    let fistHistory = [];
+
+    function onResults(results) {
+        state.swipeCooldown = Math.max(0, state.swipeCooldown - 1);
+        let gestureName = "None"; state.mode = 'Idle'; state.orbiting = false;
+
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            if (results.multiHandLandmarks.length === 2) {
+                let h1 = smoothers[0].smooth(results.multiHandLandmarks[0]);
+                let h2 = smoothers[1].smooth(results.multiHandLandmarks[1]);
+                state.globalRotation = getAngle(h1[0], h2[0]);
+                state.mode = 'Canvas Rotate';
+            } else {
+                let rawLandmarks = results.multiHandLandmarks[0];
+                let landmarks = smoothers[0].smooth(rawLandmarks);
+                gestureName = detectGesture(landmarks);
+                
+                let cx = landmarks[8].x * canvasElement.width;
+                let cy = landmarks[8].y * canvasElement.height;
+                let wristX = landmarks[0].x * canvasElement.width;
+                let wristY = landmarks[0].y * canvasElement.height;
+
+                gestureLabel.style.left = `${wristX}px`;
+                gestureLabel.style.top = `${Math.max(0, wristY - 50)}px`;
+                gestureLabel.innerText = gestureName;
+
+                if (gestureName === "Draw") {
+                    state.mode = 'Drawing';
+                    if (!state.currentStroke) state.currentStroke = { color: state.color, thickness: state.brushSize, points: [] };
+                    state.currentStroke.points.push({x: cx, y: cy});
+                } else if (state.currentStroke) {
+                    state.strokes.push(state.currentStroke); state.currentStroke = null;
+                }
+
+                if (gestureName === "Pinch") {
+                    state.mode = 'Eraser';
+                    let pinchX = landmarks[4].x * canvasElement.width;
+                    let pinchY = landmarks[4].y * canvasElement.height;
+                    state.strokes.forEach(stroke => {
+                        stroke.points = stroke.points.filter(pt => distance(pt, {x: pinchX, y: pinchY}) > 30);
+                    });
+                }
+
+                if (gestureName === "Open Palm") {
+                    state.mode = 'Swipe Mode';
+                    let currentPalm = {x: landmarks[0].x, y: landmarks[0].y};
+                    let dx = currentPalm.x - prevPalmPos.x; let dy = currentPalm.y - prevPalmPos.y;
+                    if (state.swipeCooldown === 0) {
+                        if (Math.abs(dx) > 0.05) {
+                            state.colorIdx = (state.colorIdx + 1) % colors.length;
+                            state.color = colors[state.colorIdx]; state.swipeCooldown = 30;
+                        } else if (Math.abs(dy) > 0.05) {
+                            state.brushSize = Math.max(1, Math.min(30, state.brushSize + (dy > 0 ? -5 : 5)));
+                            state.swipeCooldown = 20;
+                        }
+                    }
+                    prevPalmPos = currentPalm;
+                }
+
+                if (gestureName === "Rock") {
+                    state.mode = 'Explosion';
+                    if (Math.random() > 0.8) spawnExplosion(wristX, wristY);
+                }
+
+                if (gestureName === "Victory" && (!state.currentStroke || state.currentStroke.points.length === 0)) {
+                    state.mode = 'Stamp';
+                    canvasCtx.font = "30px Arial"; canvasCtx.fillText("⭐", cx, cy);
+                }
+
+                if (gestureName === "Fist") {
+                    state.mode = 'Orbit (3D)'; state.orbiting = true;
+                    fistHistory.push({x: wristX, y: wristY});
+                    if (fistHistory.length > 20) fistHistory.shift();
+                    if (fistHistory.length > 5) {
+                         let oldest = fistHistory[0];
+                         state.orbitAngleY += (wristX - oldest.x) * 0.1;
+                         state.orbitAngleX -= (wristY - oldest.y) * 0.1;
+                    }
+                } else fistHistory = [];
+
+                if (state.showSkeleton) drawSkeleton(landmarks, canvasCtx);
+            }
+        } else {
+            if (state.currentStroke) { state.strokes.push(state.currentStroke); state.currentStroke = null; }
+            gestureLabel.innerText = "";
+        }
+
+        if (state.orbiting) {
+            orbitContainer.style.opacity = 1;
+            orbitCube.style.transform = `rotateX(${state.orbitAngleX}deg) rotateY(${state.orbitAngleY}deg)`;
+        } else orbitContainer.style.opacity = 0;
+
+        updateUI(gestureName);
+    }
+
+    function drawSkeleton(landmarks, ctx) {
+        ctx.save(); ctx.strokeStyle = "rgba(255, 255, 255, 0.4)"; ctx.lineWidth = 2; ctx.fillStyle = state.color;
+        const connections = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
+        connections.forEach(([i, j]) => {
+            ctx.beginPath();
+            ctx.moveTo(landmarks[i].x * canvasElement.width, landmarks[i].y * canvasElement.height);
+            ctx.lineTo(landmarks[j].x * canvasElement.width, landmarks[j].y * canvasElement.height);
+            ctx.stroke();
+        });
+        landmarks.forEach((p) => {
+            ctx.beginPath();
+            ctx.arc(p.x * canvasElement.width, p.y * canvasElement.height, 4, 0, 2 * Math.PI);
+            ctx.fill();
+        });
+        ctx.restore();
+    }
+
+    const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+    hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+    hands.onResults(onResults);
+
+    const camera = new Camera(videoElement, {
+        onFrame: async () => { await hands.send({image: videoElement}); },
+        width: 1280, height: 720
+    });
+
+    // Run custom animation loop to keep particles updating even when camera frames pause
+    function renderLoop() {
+        redrawCanvas();
+        requestAnimationFrame(renderLoop);
+    }
+
+    document.getElementById('start-btn').addEventListener('click', () => {
+        document.getElementById('splash').style.opacity = '0';
+        setTimeout(() => document.getElementById('splash').style.display = 'none', 500);
+        camera.start();
+        renderLoop(); // Fixed: start the drawing loop safely
+    });
+
+    document.getElementById('btn-clear').addEventListener('click', () => { state.strokes = []; });
+    document.getElementById('btn-undo').addEventListener('click', () => { state.strokes.pop(); });
+    document.getElementById('btn-skeleton').addEventListener('click', () => { state.showSkeleton = !state.showSkeleton; });
+    document.getElementById('btn-save').addEventListener('click', () => {
+        const link = document.createElement('a');
+        link.download = 'neon_space_art.png';
+        link.href = canvasElement.toDataURL('image/png');
+        link.click();
+    });
+</script>
+</body>
+</html>
